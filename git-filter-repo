@@ -1710,8 +1710,14 @@ class GitUtils(object):
       raise SystemExit('fatal: {}'.format(e))
 
     # FIXME: Ignores multi-valued keys, just let them overwrite for now
-    return dict(item.split(b'\n', maxsplit=1)
-                for item in output.strip().split(b"\0") if item)
+    config = {}
+    for item in output.strip().split(b"\0"):
+      if not item:
+        continue
+      key, separator, value = item.partition(b'\n')
+      # A value-less key has no separator; preserve its empty raw value.
+      config[key] = value if separator else b''
+    return config
 
   @staticmethod
   def get_blob_sizes(quiet = False):
