@@ -973,4 +973,14 @@ test" &&
 	)
 '
 
+test_expect_success 'value-less config value' '
+	test_create_repo valueless_config &&
+	(
+		cd valueless_config &&
+
+		printf "%s\n" "[filter \"lfs\"]" "	required" >>.git/config &&
+		git filter-repo --force
+	)
+'
+
 test_done
