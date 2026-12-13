@@ -863,4 +863,106 @@ test_expect_success 'sdr: lfs + submodules' '
 	)
 '
 
+test_expect_success '--state-branch rerun when all new commits are pruned' '
+	test_create_repo state_branch_all_pruned &&
+	(
+		cd state_branch_all_pruned &&
+		git symbolic-ref HEAD refs/heads/main &&
+		>keep1 && git add keep1 && git commit -m "keep1" &&
+		KEEP1=$(git rev-parse HEAD) &&
+
+		git filter-repo --state-branch state_info --invert-paths \
+			--path drop --prune-empty always --refs refs/heads/main --force &&
+
+		git checkout -b topic &&
+		mkdir drop && >drop/a && git add drop/a && git commit -m "drop on topic" &&
+		DROP_TOPIC=$(git rev-parse HEAD) &&
+
+		git filter-repo --state-branch state_info --invert-paths \
+			--path drop --prune-empty always --refs refs/heads/main --refs refs/heads/topic &&
+
+		echo $KEEP1 >expect &&
+		git rev-parse refs/heads/main >actual && test_cmp expect actual &&
+		git rev-parse refs/heads/topic >actual && test_cmp expect actual &&
+
+		printf "%-40s %s\n" old new >expect &&
+		printf "%s %s\n%s %s\n" "$KEEP1" "$KEEP1" "$DROP_TOPIC" "$DELETED_SHA" | sort >>expect &&
+		test_cmp expect .git/filter-repo/commit-map &&
+
+		printf "%-40s %-40s %s\n" old new ref >expect &&
+		printf "%s %s %s\n%s %s %s\n" \
+			"$KEEP1" "$KEEP1" refs/heads/main \
+			"$DROP_TOPIC" "$KEEP1" refs/heads/topic | sort -k 3 >>expect &&
+		test_cmp expect .git/filter-repo/ref-map &&
+
+		echo "${DROP_TOPIC} ${KEEP1}" >expect &&
+		test_cmp expect .git/filter-repo/first-changed-commits
+	)
+'
+
+test_expect_success '--state-branch rerun with pruned commit before kept commits' '
+	test_create_repo state_branch_pruned_before_kept_export &&
+	test_create_repo state_branch_pruned_before_kept &&
+	(
+		cd state_branch_pruned_before_kept &&
+		git symbolic-ref HEAD refs/heads/main &&
+		>keep1 && git add keep1 && git commit -m "keep1" &&
+		KEEP1=$(git rev-parse HEAD) &&
+
+		git filter-repo --state-branch state_info --invert-paths \
+			--path drop --prune-empty always \
+			--target ../state_branch_pruned_before_kept_export &&
+		STATE_REF=$(git -C ../state_branch_pruned_before_kept_export rev-parse refs/heads/state_info) &&
+
+		mkdir drop && >drop/a && git add drop/a && git commit -m "drop2" &&
+		DROP2=$(git rev-parse HEAD) &&
+		>keep2 && git add keep2 && git commit -m "keep2" &&
+		KEEP2=$(git rev-parse HEAD) &&
+
+		git filter-repo --state-branch state_info --invert-paths \
+			--path drop --prune-empty always \
+			--target ../state_branch_pruned_before_kept_export &&
+
+		cd ../state_branch_pruned_before_kept_export &&
+		echo 2 >expect &&
+		git rev-list --count refs/heads/main >actual && test_cmp expect actual &&
+		echo $KEEP1 >expect &&
+		git rev-parse refs/heads/main^ >actual && test_cmp expect actual &&
+
+		NEW_KEEP2=$(git rev-parse refs/heads/main) &&
+		printf "%-40s %s\n" old new >expect &&
+		printf "%s %s\n%s %s\n%s %s\n" \
+			"$KEEP1" "$KEEP1" "$DROP2" "$DELETED_SHA" "$KEEP2" "$NEW_KEEP2" | sort >>expect &&
+		test_cmp expect .git/filter-repo/commit-map &&
+
+		printf "%-40s %-40s %s\n" old new ref >expect &&
+		printf "%s %s %s\n%s %s %s\n" \
+			"$DELETED_SHA" "$NEW_KEEP2" refs/heads/main \
+			"$DELETED_SHA" "$STATE_REF" refs/heads/state_info | sort -k 3 >>expect &&
+		test_cmp expect .git/filter-repo/ref-map &&
+
+		echo "${DROP2} ${KEEP1}" >expect &&
+		test_cmp expect .git/filter-repo/first-changed-commits
+	)
+'
+
+test_expect_success '--state-branch fails loudly when target-marks misses mark' '
+	test_create_repo state_branch_missing_mark &&
+	(
+		cd state_branch_missing_mark &&
+		git symbolic-ref HEAD refs/heads/main &&
+		>keep1 && git add keep1 && git commit -m "keep1" &&
+		git filter-repo --state-branch state_info --invert-paths \
+			--path drop --prune-empty always --refs refs/heads/main --force &&
+		empty_blob=$(git hash-object -w --stdin </dev/null) &&
+		tree=$(printf "100644 blob %s\tsource-marks\n100644 blob %s\ttarget-marks\n" \
+			"$(git rev-parse state_info:source-marks)" "$empty_blob" | git mktree) &&
+		git update-ref refs/heads/state_info $(git commit-tree -m corrupt "$tree") &&
+		mkdir drop && >drop/a && git add drop/a && git commit -m "drop" &&
+		test_must_fail git filter-repo --state-branch state_info --invert-paths \
+			--path drop --prune-empty always --refs refs/heads/main 2>err &&
+		grep "Missing hash for mark" err
+	)
+'
+
 test_done

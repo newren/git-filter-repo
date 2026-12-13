@@ -259,7 +259,7 @@ class AncestryGraph(object):
     # Cached results from previous calls to is_ancestor().
     self._cached_is_ancestor = {}
 
-  def record_external_commits(self, external_commits):
+  def record_external_commits(self, external_commits, external_hashes=None):
     """
     Record in graph that each commit in external_commits exists, and is
     treated as a root commit with no parents.
@@ -269,7 +269,12 @@ class AncestryGraph(object):
         self.cur_value += 1
         self.value[c] = self.cur_value
         self.graph[self.cur_value] = (1, [])
-        self.git_hash[c] = c
+        if external_hashes is not None and isinstance(c, int):
+          if c not in external_hashes:
+            raise SystemExit(_("Error: Missing hash for mark :%d") % c)
+          self.git_hash[c] = external_hashes[c]
+        else:
+          self.git_hash[c] = c
 
   def add_commit_and_parents(self, commit, parents, githash = None):
     """
@@ -3225,6 +3230,7 @@ class RepoFilter(object):
     self._already_ran = False
     self._changed_refs = set()
     self._lfs_object_tracker = None
+    self._loaded_marks = {}
 
     # Progress handling (number of commits parsed, etc.)
     self._progress_writer = ProgressWriter()
@@ -4016,8 +4022,10 @@ class RepoFilter(object):
     # entry we find in orig_parents in such cases.
     parent_reverse_dict = dict(zip(reversed(parents), reversed(orig_parents)))
 
-    self._graph.record_external_commits(external_parents)
-    self._orig_graph.record_external_commits(external_parents)
+    self._graph.record_external_commits(
+        external_parents, self._loaded_marks.get(b'target-marks'))
+    self._orig_graph.record_external_commits(
+        external_parents, self._loaded_marks.get(b'source-marks'))
     self._graph.add_commit_and_parents(commit.id, parents) # new githash unknown
     self._orig_graph.add_commit_and_parents(commit.old_id, orig_parents,
                                             commit.original_id)
@@ -4247,9 +4255,17 @@ class RepoFilter(object):
       except subprocess.CalledProcessError as e: # pragma: no cover
         raise SystemExit(_("Failed loading %s from %s") %
                          (decode(marks_basename), full_branch))
+    marks = {}
     if contents:
-      biggest_id = max(int(x.split()[0][1:]) for x in contents.splitlines())
-      _IDS._next_id = max(_IDS._next_id, biggest_id+1)
+      for line in contents.splitlines():
+        if not line.strip():
+          continue
+        mark, sha = line.split()
+        marks[int(mark[1:])] = sha
+      if marks:
+        biggest_id = max(marks)
+        _IDS._next_id = max(_IDS._next_id, biggest_id+1)
+    self._loaded_marks[marks_basename] = marks
     with open(marks_file, 'bw') as f:
       f.write(contents)
     return marks_file
@@ -4568,7 +4584,18 @@ class RepoFilter(object):
     '''
     old_id = self._orig_graph._hash_to_id[oldish_hash]
     new_id = _IDS.translate(old_id)
-    new_hash = self._graph.git_hash[new_id] if new_id else deleted_hash
+    if new_id is None:
+      return deleted_hash
+    if new_id in self._graph.git_hash:
+      new_hash = self._graph.git_hash[new_id]
+    elif self._args.state_branch and isinstance(new_id, int):
+      target_marks = self._loaded_marks.get(b'target-marks') or {}
+      new_hash = target_marks.get(new_id)
+    else:
+      new_hash = None
+    if not isinstance(new_hash, bytes):
+      raise SystemExit(
+          _("Error: Could not resolve mark %r to commit hash") % (new_id,))
     return new_hash
 
   def _compute_metadata(self, metadata_dir, orig_refs):
