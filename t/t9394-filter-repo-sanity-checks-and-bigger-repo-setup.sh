@@ -352,6 +352,28 @@ test_expect_success FUNNYNAMES '--dry-run' '
 	)
 '
 
+test_expect_success FUNNYNAMES '--dry-run skips fresh clone sanity checks' '
+	setup_metasyntactic_repo &&
+	(
+		git clone file://"$(pwd)"/metasyntactic dry_run_not_fresh &&
+		cd dry_run_not_fresh &&
+		git remote add another_remote ../metasyntactic &&
+
+		test_must_fail git filter-repo --path words 2>err &&
+		test_i18ngrep "does not look like a fresh clone" err &&
+
+		git filter-repo --path words --dry-run &&
+
+		test $(git rev-list --count HEAD) = 3 &&
+		test_path_is_file .git/filter-repo/fast-export.original &&
+		grep "^commit " .git/filter-repo/fast-export.original >out &&
+		test_line_count = 3 out &&
+		test_path_is_file .git/filter-repo/fast-export.filtered &&
+		grep "^commit " .git/filter-repo/fast-export.filtered >out &&
+		test_line_count = 2 out
+	)
+'
+
 test_expect_success FUNNYNAMES '--dry-run --debug' '
 	setup_metasyntactic_repo &&
 	(

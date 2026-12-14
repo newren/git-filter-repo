@@ -3352,8 +3352,11 @@ class RepoFilter(object):
       self._args.replace_refs = ('update-or-add' if self._already_ran
                                  else 'update-and-add')
 
-    # Do sanity checks from the correct directory
-    if not self._args.force and not self._already_ran:
+    # Do sanity checks from the correct directory.  They exist to protect
+    # against destructively overwriting history, so skip them for --dry-run,
+    # which does not modify the repository.
+    if not self._args.force and not self._args.dry_run and \
+       not self._already_ran:
       cwd = os.getcwd()
       os.chdir(target_working_dir)
       RepoFilter.sanity_check(self._orig_refs, is_bare, self._config_settings)
